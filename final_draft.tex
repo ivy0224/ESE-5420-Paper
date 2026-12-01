@@ -1,0 +1,549 @@
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{nicefrac}
+\usepackage{hyphenat}
+\usepackage{microtype}
+
+\title{Do Trees Improve Hotel Cancellation Predictions\\
+over Ridge Logistic Regression?}
+
+\author{
+\begin{tabular}{ccc}
+\textbf{Shen Li} & \textbf{Yining Liang} & \textbf{Fenting Jin} \\
+University of Pennsylvania & University of Pennsylvania & University of Pennsylvania \\
+\texttt{lishen18} & \texttt{yinil22} & \texttt{ivyjin}
+\end{tabular}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We investigate whether decision trees and random forests improve hotel
+cancellation prediction over ridge logistic regression. Using the
+Hotel Booking Demand datasets, we compare the models through four
+expanding-window validation periods and a held-out January--August
+2017 arrival cohort. To reduce feature-timing risk, the primary
+specification excludes deposit type, required parking spaces, and
+special requests from every model. On the held-out cohort, the random
+forest achieves lower log loss than ridge logistic regression
+(0.4558 versus 0.4826); the paired difference is $-0.0268$ nats
+(95\% CI: [$-0.0330$, $-0.0206$]). The single decision tree is not
+clearly different from ridge, while the smoothed tree performs worse.
+These results support a specific advantage for the random forest in
+this evaluation, not a general claim that tree-based models improve
+prediction. Because the data are snapshots from the day before
+arrival and some retained variables have uncertain timing, the
+comparison is retrospective rather than a fully validated
+booking-time deployment.
+\end{abstract}
+
+\noindent\textbf{Keywords:} hotel cancellation prediction;
+ridge logistic regression; decision trees; random forests;
+temporal validation; log loss
+
+\section{Introduction}
+
+Hotel cancellations make expected occupancy uncertain and complicate
+room availability and reservation follow-up planning. A predictive
+cancellation probability for each reservation could be more
+informative than assigning every booking the historical average
+cancellation rate. However, a more complex learner is not necessarily
+better than a well-regularized baseline, especially when evaluated
+on a later arrival cohort.
+
+Our central question is: \textbf{Do a single decision tree and a
+random forest achieve lower out-of-time log loss than ridge logistic
+regression when predicting hotel booking cancellations?} We compare
+$L_2$-regularized logistic regression with a classification tree,
+a smoothed tree, and a random forest. Log loss is the primary
+evaluation metric because the models produce cancellation
+probabilities; ROC-AUC is reported as a secondary ranking metric.
+Proper scoring rules such as log loss reward accurate probabilistic
+forecasts rather than only correct classifications
+\cite{gneiting2007}.
+
+We use an arrival-date-ordered design rather than randomly shuffled
+cross-validation. Hotel demand and cancellation behavior may change
+across arrival cohorts, so evaluation on later periods provides a
+more relevant measure of temporal generalization. We use four
+expanding-window validation periods within 2015--2016 and reserve
+January--August 2017 for a final held-out comparison.
+
+\textbf{Related work.}
+Prior work has studied hotel cancellation prediction as a way to
+reduce uncertainty and support revenue management
+\cite{antonio2017,antonio2019drivers}. The Hotel Booking Demand
+datasets provide a large observational setting for examining
+cancellation behavior \cite{antonio2019hotel}. Ridge logistic
+regression provides a regularized linear baseline, while random
+forests aggregate trees to reduce the instability of individual
+tree predictions \cite{breiman2001}. Since our target is a
+probability, we evaluate with log loss and consider the known
+differences in probability estimation across classification
+methods \cite{niculescu2005}. We also treat feature availability
+as a potential source of leakage: information recorded after the
+prediction time can make retrospective prediction results
+misleading \cite{kaufman2012}.
+
+\section{Data}
+
+\textbf{Source and size.}
+The Hotel Booking Demand datasets published by Antonio, de Almeida,
+and Nunes~\cite{antonio2019hotel} contain H1, a resort hotel with
+40,060 bookings, and H2, a city hotel with 79,330 bookings. The
+original datasets contain 31 variables each and cover scheduled
+arrivals from July 2015 through August 2017. We combine the two
+datasets and add a hotel-type indicator. The original data article
+is available at
+\url{https://doi.org/10.1016/j.dib.2018.11.126}.
+
+\textbf{Cleaning and split.}
+The combined raw data contain 119,390 bookings. We remove 180
+records with zero guests and one record with negative average daily
+rate (ADR), retaining 119,209 rows. Apparent duplicate rows are
+retained in the main analysis because the data do not provide
+reservation identifiers sufficient to establish whether they
+represent duplicate reservations.
+
+We order records by scheduled arrival date. The development cohort
+contains 78,590 bookings arriving from July 1, 2015 through
+December 31, 2016. The later cohort contains 40,619 bookings arriving
+from January 1 through August 31, 2017. The 2017 cohort is held out
+from model selection and used only for the final evaluation after
+the modeling protocol is fixed.
+
+\textbf{Target and predictors.}
+The binary target is \texttt{IsCanceled}, indicating whether a
+reservation was canceled. The development cancellation rate is
+0.3622. Predictors describe lead time, stay length, party
+composition, hotel type, meal, country, market segment,
+distribution channel, customer type, previous booking history,
+reserved room type, agency and company identifiers, and ADR.
+We exclude deposit type, required parking spaces, and total special
+requests from the primary specification because these fields may
+be updated after the original booking.
+
+\textbf{Feature availability and leakage.}
+We exclude reservation status and its date because they directly
+reveal the outcome or its timing. We also exclude booking changes
+counted through check-in or cancellation, days in the waiting list,
+assigned room type, and arrival year. Arrival week number and day
+of month are omitted as redundant with the arrival-month
+representation. ADR is clipped to [0, 1000] to limit the influence
+of an extreme positive value; the negative ADR record is removed.
+
+The data article states that input values are captured from the
+booking change log as of the day before arrival, rather than
+necessarily at reservation creation~\cite{antonio2019hotel}.
+Accordingly, we exclude deposit type, required parking spaces, and
+special requests from all models, including the held-out evaluation.
+However, the dataset does not provide a reliable booking-creation
+snapshot for every retained predictor. ADR and previous-booking
+history, in particular, may still have timing uncertainty. We
+therefore interpret the study as a retrospective comparison across
+arrival cohorts, not as validation of a fully deployable
+booking-time prediction system.
+
+\section{Methods}
+
+\textbf{Ridge logistic regression.}
+The baseline estimates cancellation probabilities using the logistic
+model
+\[
+p_i = \sigma(\beta_0 + \mathbf{x}_i^\top\boldsymbol{\beta}),
+\qquad
+\sigma(z)=\frac{1}{1+e^{-z}}.
+\]
+We minimize binary negative log-likelihood with an $L_2$ penalty
+on the coefficients. The regularization strength is controlled by
+$C$ in scikit-learn's logistic regression implementation; smaller
+values of $C$ correspond to stronger regularization.
+
+We evaluate 13 logarithmically spaced values from $10^{-4}$ to
+$10^2$ and select the value with the lowest mean validation log
+loss across the four expanding windows. The selected value is
+$C=0.003162$. Numeric predictors are median-imputed and standardized,
+while categorical predictors are imputed and one-hot encoded.
+Categorical levels represented by fewer than 30 observations are
+grouped as infrequent. All preprocessing steps are fitted using
+only the training portion of each fold.
+
+\textbf{Decision tree.}
+The first nonlinear comparator is a single classification tree.
+Numeric predictors are median-imputed without standardization;
+categorical predictors use the same imputation and one-hot encoding
+strategy as the baseline. Tree complexity is selected using the
+development validation windows.
+
+\textbf{Smoothed tree.}
+We also evaluate a smoothed version of the decision tree. Its
+smoothing parameter is selected using only the four development
+validation windows; the selected value is $\alpha=1000$. This
+model is included to assess whether smoothing the tree's
+probability estimates improves out-of-time log loss.
+
+\textbf{Random forest.}
+The random forest uses 300 trees and a fixed random seed.
+We tune minimum leaf size and the number of candidate features
+at each split using the development validation windows.
+Averaging predictions across trees can reduce the variance of a
+single tree while retaining nonlinear splits and interactions
+\cite{breiman2001}. Hyperparameters are selected without using
+the 2017 cohort.
+
+\section{Experimental Setup}
+
+\textbf{Expanding-window validation.}
+We use four chronological validation folds within the development
+cohort. Each fold trains on all earlier available arrivals beginning
+July 1, 2015, and validates on the next calendar quarter:
+
+\begin{enumerate}
+    \item Train through December 2015; validate January--March 2016
+    (21,967 training; 10,951 validation).
+    \item Train through March 2016; validate April--June 2016
+    (32,918 training; 16,190 validation).
+    \item Train through June 2016; validate July--September 2016
+    (49,108 training; 15,006 validation).
+    \item Train through September 2016; validate October--December 2016
+    (64,114 training; 14,476 validation).
+\end{enumerate}
+
+Hyperparameters are selected by minimizing mean validation log loss
+across the four windows. All models use the same folds, feature
+specification, and evaluation rows. The folds are chronological,
+not randomized, and all training-derived preprocessing steps are
+fitted separately within each training window. This follows the
+general principle that temporal validation should respect the
+ordering of observations \cite{bergmeir2018}.
+
+\textbf{Metrics.}
+For $N$ observations with outcomes $y_i$ and predicted probabilities
+$p_i$, log loss is
+\[
+\operatorname{LogLoss}
+=
+-\frac{1}{N}\sum_{i=1}^{N}
+\left[
+y_i\log(p_i)+(1-y_i)\log(1-p_i)
+\right].
+\]
+Lower values indicate better probabilistic predictions, with
+confidently incorrect predictions receiving a larger penalty.
+We report pooled log loss across all out-of-window predictions
+and ROC-AUC as a secondary metric. The constant forecast, which
+uses the training cancellation rate, is included as a reference.
+
+\textbf{Uncertainty estimates.}
+We calculate 95\% percentile intervals for log loss using
+2,000 bootstrap resamples of weekly arrival-date blocks, with random
+seed 42. For model comparisons, we calculate paired per-booking
+loss differences on the same evaluation observations and apply
+the same weekly-block bootstrap draws to both models. A negative
+difference favors the first model named in the comparison. This
+paired procedure preserves the comparison on common observations;
+the block bootstrap accounts for dependence among bookings arriving
+in the same week \cite{kunsch1989}.
+
+\section{Results}
+
+\subsection{Ridge logistic regression baseline}
+
+Ridge logistic regression is the baseline for all comparisons.
+Its pooled development validation log loss is 0.4795, with a
+95\% weekly-block bootstrap interval of [0.4670, 0.4924].
+The selected regularization parameter is $C=0.003162$, chosen
+from the 13-value logarithmic grid. The constant-probability
+forecast has a mean validation-window log loss of 0.6517, providing
+a reference for the predictive value of the fitted models.
+
+Figure~\ref{fig:baseline-performance} shows the regularization selection and the baseline's development performance.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.95\linewidth]{ridge_baseline.png}
+    \caption{Ridge regularization tuning and development baseline
+    performance. The left panel shows validation log loss across
+    candidate values of $C$, and the right panel shows log loss
+    across the four expanding-window validation periods. The dashed
+    line represents the mean loss of the constant forecast. Lower
+    is better.}
+    \label{fig:baseline-performance}
+\end{figure}
+\FloatBarrier
+
+\subsection{Tree-based comparators}
+
+\textbf{Decision tree.}
+The decision tree has a pooled development validation log loss
+of 0.5144, with a 95\% weekly-block bootstrap interval of
+[0.4921, 0.5356]. Its validation performance is worse than ridge.
+This is consistent with the instability of a single tree when
+the relationship between predictors and cancellation outcomes
+changes across arrival cohorts.
+
+\textbf{Smoothed tree.}
+The smoothed tree, with $\alpha=1000$ selected on the four
+development windows, has a pooled validation log loss of 0.5021
+and a mean window log loss of 0.5038. Its mean window ROC-AUC
+is 0.8052. Smoothing does not close the performance gap with
+ridge in the development evaluation.
+
+\textbf{Random forest.}
+The random forest has a pooled development validation log loss
+of 0.4687, with a 95\% weekly-block bootstrap interval of
+[0.4533, 0.4839]. It has the lowest pooled validation log loss
+among the four models in development, although the final
+held-out cohort provides the primary comparison.
+
+\subsection{Model comparison}
+
+\textbf{Overall validation performance.}
+The development validation results provide an initial comparison
+of the four models. Ridge has pooled log loss 0.4795, the decision
+tree 0.5144, the random forest 0.4687, and the smoothed tree
+0.5021. The constant forecast has a mean window log loss of
+0.6517. Figure~\ref{fig:validationdiff} presents paired development
+comparisons across validation windows and pooled across windows.
+Negative differences indicate lower log loss for the first model
+in each comparison. Table~\ref{tab:validation-results} summarizes
+pooled development performance. The smoothed-tree interval is not
+reported here because a corresponding pooled bootstrap interval
+was not available in the finalized results.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.95\linewidth]{validation_differences.png}
+    \caption{Paired log-loss differences between models across the
+    development validation windows and pooled across all windows.
+    Negative values favor the first model in each comparison.
+    Error bars represent 95\% confidence intervals from 2,000
+    weekly-block bootstrap resamples.}
+    \label{fig:validationdiff}
+\end{figure}
+\FloatBarrier
+
+\begin{table}[!htbp]
+    \caption{Pooled development validation log loss. Bracketed values
+    are 95\% weekly-block bootstrap intervals based on 2,000
+    resamples. Lower values are better.}
+    \label{tab:validation-results}
+    \centering
+    \small
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{}lr@{}}
+        \toprule
+        Model & Pooled log loss (95\% CI) \\
+        \midrule
+        Ridge logistic & 0.4795 [0.4670, 0.4924] \\
+        Decision tree & 0.5144 [0.4921, 0.5356] \\
+        Random forest & 0.4687 [0.4533, 0.4839] \\
+        Smoothed tree & 0.5021 (CI not reported) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\textbf{Held-out 2017 performance.}
+After fixing the feature specification, preprocessing, and
+hyperparameters using the development data, we evaluate once on
+the held-out January--August 2017 cohort. Table~\ref{tab:test-results}
+reports log loss and ROC-AUC. The random forest has the lowest
+test log loss (0.4558), compared with 0.4826 for ridge. The
+decision tree (0.4875) is close to ridge, while the smoothed
+tree (0.4928) performs worse.
+
+\begin{table}[!htbp]
+    \caption{Held-out January--August 2017 test performance.
+    Bracketed values are 95\% weekly-block bootstrap intervals
+    based on 2,000 resamples. Lower log loss is better; ROC-AUC
+    is a secondary ranking metric.}
+    \label{tab:test-results}
+    \centering
+    \small
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{}lrr@{}}
+        \toprule
+        Model & Log loss (95\% CI) & ROC-AUC \\
+        \midrule
+        Ridge logistic & 0.4826 [0.4640, 0.5005] & 0.8399 \\
+        Decision tree & 0.4875 [0.4690, 0.5058] & 0.8296 \\
+        Random forest & 0.4558 [0.4385, 0.4727] & 0.8583 \\
+        Smoothed tree & 0.4928 [0.4775, 0.5076] & 0.8273 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\textbf{Paired comparisons.}
+The paired test log-loss difference (random forest minus ridge)
+is $-0.0268$ nats, with a 95\% interval of
+[$-0.0330$, $-0.0206$]. Since the interval is entirely below zero,
+the random forest has lower test log loss than ridge under this
+paired evaluation. The decision-tree-minus-ridge difference is
+$+0.0050$ [$-0.0045$, $0.0144$], which includes zero and therefore
+does not establish a clear difference. The smoothed-tree-minus-ridge
+difference is $+0.0102$ [$0.0003$, $0.0204$], indicating higher
+log loss for the smoothed tree. These paired intervals are based
+on 2,000 resamples of 36 weekly arrival-date blocks.
+
+Figure~\ref{fig:testdiff} presents the paired test differences
+from ridge. Negative values favor the tree-based model.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.7\linewidth]{model_comparison_test_dataset.png}
+    \caption{Paired test log-loss differences from ridge on the
+    held-out January--August 2017 cohort. Intervals represent
+    95\% confidence intervals from 2,000 paired bootstrap resamples
+    of 36 weekly arrival-date blocks. Negative values favor the
+    tree-based model.}
+    \label{fig:testdiff}
+\end{figure}
+\FloatBarrier
+
+\section{Discussion}
+
+The results suggest that model structure matters for hotel cancellation prediction. The Random Forest outperformed Ridge Logistic Regression, achieving a lower held-out log loss (0.4558 vs. 0.4826) and a higher ROC-AUC (0.8583 vs. 0.8399). One possible explanation is that cancellation behavior involves nonlinear relationships or interactions among booking characteristics that a linear model may not fully capture. By combining multiple trees, the Random Forest may capture these patterns while reducing the instability of individual trees. However, these mechanisms were not directly examined and remain hypotheses.
+
+In contrast, the single Decision Tree did not demonstrate a clear improvement over Ridge Logistic Regression. Its held-out log loss was slightly higher, and the paired confidence interval for the difference included zero. This may reflect the high variance of individual trees, which can overfit training patterns. Their leaf-based probability estimates may also be less stable than predictions aggregated across multiple trees.
+
+Smoothing did not improve the Decision Tree's performance. The Smoothed Decision Tree had a higher held-out log loss than Ridge, with a paired difference of 0.0102 (95\% CI: [0.0003, 0.0204]). This suggests that the smoothing method or selected parameter was not effective in this setting, although other approaches may produce different results.
+
+Both log loss and ROC-AUC are important because they measure different aspects of predictive performance. Log loss evaluates predicted probability quality and penalizes confident incorrect predictions, whereas ROC-AUC measures how well a model ranks canceled bookings above non-canceled bookings across thresholds. The Random Forest performed better on both metrics, although uncertainty for the ROC-AUC difference was not separately quantified.
+
+From an operational perspective, accurate cancellation probabilities could help hotels anticipate occupancy changes and make better-informed inventory and room allocation decisions. However, business value also depends on the costs of cancellations, overbooking, and unused room capacity.
+
+\section{Limitations}
+
+This study has several limitations. First, feature timing is uncertain. Although variables with clear potential for post-booking leakage were excluded, some retained predictors, such as ADR and previous booking history, may not have been available in their recorded form when a booking was created. Thus, the results do not establish the models' effectiveness in a real-time booking-time prediction system.
+
+Second, the chronological test set covers only January through August 2017. Results may not generalize to other years, seasons, or market conditions. The dataset also contains only two hotels, limiting its representativeness of the broader hotel industry.
+
+Third, only four models were compared. The findings cannot establish that all tree-based methods outperform linear models or that individual trees are generally inferior. Other model architectures, feature engineering strategies, and calibration methods may yield different results.
+
+Finally, log loss and ROC-AUC measure predictive performance rather than business value. This study does not directly evaluate the financial consequences of cancellation-related decisions, such as overbooking or room allocation. Future work could incorporate operational costs to assess actual business outcomes.
+
+\section{Conclusion}
+
+This study examined whether tree-based models improve hotel cancellation prediction compared with Ridge Logistic Regression. The results show that tree-based models are not uniformly superior. The Random Forest demonstrated a clear advantage, reducing held-out log loss by 0.0268 (95\% paired CI: [-0.0330, -0.0206]) and increasing ROC-AUC from 0.8399 to 0.8583. The single Decision Tree showed no statistically clear improvement, while the Smoothed Decision Tree performed worse in terms of log loss.
+
+These findings suggest that an ensemble of trees can improve out-of-time prediction in the evaluation setting studied, but this advantage does not extend to every tree-based model. Uncertainty about feature availability and limited temporal and hotel coverage restrict the generalizability of the conclusions.
+
+Future research should verify feature availability at booking time, test additional years and hotels, and evaluate whether improved predictions translate into measurable operational or financial benefits.
+
+\section*{Acknowledgments}
+\textbf{AI use statement.} We used ChatGPT (OpenAI) as an assisting tool to clarify statistical and machine-learning concepts, review code and debugging approaches,
+identify potentially relevant academic references, and organize and edit the manuscript. The authors reviewed AI-assisted suggestions against the code, experimental outputs, and relevant sources. The authors take responsibility for the methodology, results, interpretation, and final paper.
+
+\textbf{Author contributions.} Fenting Jin contributed to the Introduction, data cleaning,
+exploratory data analysis, and the Data and Feature Timing section,
+and handled paper formatting and LaTeX typesetting. Shen Li
+contributed the ridge logistic regression and single decision tree
+models and the corresponding Methods and Results sections.
+Yining Liang contributed the random forest and smoothed tree
+models, model comparisons, and the corresponding Methods and
+Results sections. All authors collaborated on the experimental
+design, interpretation, discussion, and final revisions.
+
+\textbf{Code availability.} [Insert the repository URL if the code will be shared.]
+
+\appendix
+\section{Threshold-Based Test Diagnostics}
+For completeness, Table~\ref{tab:threshold} reports precision, recall, F1, and accuracy at a fixed probability threshold of 0.5 on the held-out 2017 cohort. These threshold-dependent metrics are secondary to log loss and AUC; the threshold was not optimized on the test set.
+
+\begin{table}[h]
+\caption{Threshold diagnostics on the January--August 2017 test cohort at a fixed 0.5 threshold.}
+\label{tab:threshold}
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+Model & Precision & Recall & F1 & Accuracy\\
+\midrule
+Ridge logistic (baseline) & 0.7604 & 0.5245 & 0.6208 & 0.7518\\
+Decision tree & 0.6477 & 0.7057 & 0.6755 & 0.7373\\
+Random forest & 0.7972 & 0.4957 & 0.6113 & 0.7558\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{thebibliography}{9}
+
+\bibitem[Antonio et al.(2017)]{antonio2017}
+Antonio, N., de Almeida, A., and Nunes, L.
+\newblock Predicting hotel booking cancellations to decrease
+uncertainty and increase revenue.
+\newblock \textit{Tourism \& Management Studies}, 13(2), 2017.
+\newblock doi:10.18089/tms.2017.13203.
+
+\bibitem[Antonio et al.(2019a)]{antonio2019hotel}
+Antonio, N., de Almeida, A., and Nunes, L.
+\newblock Hotel booking demand datasets.
+\newblock \textit{Data in Brief}, 22:41--49, 2019.
+\newblock doi:10.1016/j.dib.2018.11.126.
+
+\bibitem[Antonio et al.(2019b)]{antonio2019drivers}
+Antonio, N., de Almeida, A., and Nunes, L.
+\newblock Big data in hotel revenue management: Exploring
+cancellation drivers to gain insights into booking cancellation
+behavior.
+\newblock \textit{Cornell Hospitality Quarterly}, 2019.
+\newblock doi:10.1177/1938965519851466.
+
+\bibitem[Bergmeir et al.(2018)]{bergmeir2018}
+Bergmeir, C., Hyndman, R. J., and Koo, B.
+\newblock A note on the validity of cross-validation for evaluating
+autoregressive time series prediction.
+\newblock \textit{Computational Statistics \& Data Analysis},
+120:70--83, 2018.
+\newblock doi:10.1016/j.csda.2017.11.003.
+
+\bibitem[Breiman(2001)]{breiman2001}
+Breiman, L.
+\newblock Random forests.
+\newblock \textit{Machine Learning}, 45:5--32, 2001.
+\newblock doi:10.1023/A:1010933404324.
+
+\bibitem[Gneiting and Raftery(2007)]{gneiting2007}
+Gneiting, T. and Raftery, A. E.
+\newblock Strictly proper scoring rules, prediction, and estimation.
+\newblock \textit{Journal of the American Statistical Association},
+102(477):359--378, 2007.
+\newblock doi:10.1198/016214506000001437.
+
+\bibitem[Kaufman et al.(2012)]{kaufman2012}
+Kaufman, S., Rosset, S., Perlich, C., and Stitelman, O.
+\newblock Leakage in data mining: Formulation, detection, and avoidance.
+\newblock \textit{ACM Transactions on Knowledge Discovery from Data},
+6(4), 2012.
+\newblock doi:10.1145/2382577.2382579.
+
+\bibitem[K\"unsch(1989)]{kunsch1989}
+K\"unsch, H.
+\newblock The jackknife and the bootstrap for general stationary
+observations.
+\newblock \textit{The Annals of Statistics}, 17(3):1217--1241, 1989.
+\newblock doi:10.1214/aos/1176347265.
+
+\bibitem[Niculescu-Mizil and Caruana(2005)]{niculescu2005}
+Niculescu-Mizil, A. and Caruana, R.
+\newblock Predicting good probabilities with supervised learning.
+\newblock In \textit{Proceedings of the 22nd International Conference
+on Machine Learning}, pages 625--632, 2005.
+\newblock doi:10.1145/1102351.1102430.
+
+\end{thebibliography}
+
+\end{document}
